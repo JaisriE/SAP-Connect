@@ -43,6 +43,7 @@ export const LoginPage: React.FC = () => {
       gid.initialize({
         client_id: APP_ENV.googleClientId,
         hd: APP_ENV.allowedDomain,
+        auto_select: false,
         callback: async (response) => {
           const selectedRole = roleRef.current;
           setError('');
@@ -72,13 +73,17 @@ export const LoginPage: React.FC = () => {
         },
       });
 
+      // Prevent cached personal account display; render standard generic "Sign in with Google" button.
+      gid.disableAutoSelect();
       googleBtnRef.current.innerHTML = '';
       gid.renderButton(googleBtnRef.current, {
+        type: 'standard',
         theme: 'outline',
-        size: 'large',
+        size: 'medium',
         text: 'signin_with',
         shape: 'rectangular',
-        width: 360,
+        logo_alignment: 'left',
+        width: 240,
       });
       return true;
     };
@@ -279,7 +284,7 @@ export const LoginPage: React.FC = () => {
                 />
 
                 <p className="text-[11px] text-[#5A7270]">
-                  You can update your password anytime under Profile Settings after signing in.
+                  Passwords are case-sensitive. Update yours anytime under Profile Settings after signing in.
                 </p>
 
                 <button

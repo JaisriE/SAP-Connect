@@ -552,13 +552,14 @@ function assertInstitutionalStudentEmailFormat_(email) {
  * ADMINISTRATOR MIGRATION HELPER (Run manually from Google Apps Script Editor).
  *
  * Set Script Property INITIAL_TEMP_PASSWORD (Project Settings -> Script Properties)
- * or pass it as an argument, then run initializeStudentPasswordCredentials() once.
+ * to Kongu@123 (case-sensitive; capital K) or pass it as an argument, then run
+ * initializeStudentPasswordCredentials() once.
  *
  * Idempotent & non-destructive:
- * - Only initializes active students in Student_Master who do NOT yet have
- *   an entry in Auth_Credentials.
- * - Never overwrites individually changed student passwords.
- * - Preserves Coordinator_Master and Google Sign-In completely untouched.
+ * - Initializes active students who do NOT yet have an Auth_Credentials row, OR whose
+ *   existing Auth_Credentials row has an empty passwordHash (updates in-place with zero duplicates).
+ * - Preserves ALL existing non-empty password hashes and individually changed passwords.
+ * - Preserves Coordinator_Master, Student_Master, SAP submissions, and Google Sign-In untouched.
  */
 function initializeStudentPasswordCredentials(tempPasswordParam) {
   var tempPassword = String(tempPasswordParam || getProp_('INITIAL_TEMP_PASSWORD', '')).trim();
@@ -575,15 +576,38 @@ function initializeStudentPasswordCredentials(tempPasswordParam) {
   lock.waitLock(30000);
 
   var initializedCount = 0;
+  var updatedEmptyRowsCount = 0;
   var skippedExistingCount = 0;
 
   try {
-    var existingRows = readSheetObjects_(sheet);
+    var info = ensureSheetHeaders_(sheet, authCredHeaders_());
+    var colIdx = info.colIdx;
+    var emailCol = colIdx['email'] || colIdx['__norm_email'] || 1;
+    var roleCol = colIdx['role'] || colIdx['__norm_role'] || 2;
+    var values = sheet.getDataRange().getValues();
+
     var existingMap = {};
-    for (var r = 0; r < existingRows.length; r++) {
-      var exEmail = String(getField_(existingRows[r], ['email'], '')).toLowerCase().trim();
-      var exRole = String(getField_(existingRows[r], ['role'], 'student')).toLowerCase().trim() || 'student';
-      if (exEmail) existingMap[exEmail + '::' + exRole] = true;
+    for (var r = 1; r < values.length; r++) {
+      var exEmail = String(values[r][emailCol - 1] || '').toLowerCase().trim();
+      var exRole = String(values[r][roleCol - 1] || 'student').toLowerCase().trim() || 'student';
+      if (!exEmail) continue;
+
+      var obj = {};
+      for (var c = 0; c < info.headers.length; c++) {
+        var h = String(info.headers[c] || '').trim();
+        if (h) obj[h] = values[r][c];
+      }
+
+      var mapKey = exEmail + '::' + exRole;
+      var currentEntry = {
+        rowNumber: r + 1,
+        colIdx: colIdx,
+        data: obj,
+      };
+      // If duplicate pre-existing rows exist, prefer keeping the one with a non-empty passwordHash
+      if (!existingMap[mapKey] || !String(existingMap[mapKey].data.passwordHash || '').trim()) {
+        existingMap[mapKey] = currentEntry;
+      }
     }
 
     for (var i = 0; i < rawStudents.length; i++) {
@@ -591,22 +615,40 @@ function initializeStudentPasswordCredentials(tempPasswordParam) {
       if (!mapped || !mapped.active || !mapped.email) continue;
 
       var key = mapped.email + '::student';
-      if (existingMap[key]) {
+      var existingEntry = existingMap[key] || null;
+      var existingHash = existingEntry
+        ? String(existingEntry.data.passwordHash || '').trim()
+        : '';
+
+      if (existingEntry && existingHash) {
         skippedExistingCount++;
         continue;
       }
 
       var record = createPasswordHashRecord_(tempPassword);
-      writeAuthCredUpdates_(sheet, null, mapped.email, 'student', {
+      var existingVer = existingEntry ? Number(existingEntry.data.tokenVersion || 1) : 1;
+      var updates = {
+        email: mapped.email,
+        role: 'student',
         passwordHash: record.passwordHash,
         passwordSalt: record.passwordSalt,
         hashIterations: record.hashIterations,
         passwordChangedAt: '',
         failedAttempts: 0,
         lockUntil: '',
-        tokenVersion: 1,
-      });
-      existingMap[key] = true;
+        tokenVersion: Math.max(1, isNaN(existingVer) ? 1 : existingVer),
+      };
+
+      writeAuthCredUpdates_(sheet, existingEntry, mapped.email, 'student', updates);
+
+      existingMap[key] = {
+        rowNumber: existingEntry ? existingEntry.rowNumber : -1,
+        colIdx: colIdx,
+        data: updates,
+      };
+      if (existingEntry) {
+        updatedEmptyRowsCount++;
+      }
       initializedCount++;
     }
   } finally {
@@ -616,11 +658,14 @@ function initializeStudentPasswordCredentials(tempPasswordParam) {
   Logger.log(
     'Password initialization finished. Initialized: ' +
       initializedCount +
-      ', Skipped existing: ' +
+      ' (in-place empty rows updated: ' +
+      updatedEmptyRowsCount +
+      '), Skipped existing hashes: ' +
       skippedExistingCount
   );
   return {
     initializedCount: initializedCount,
+    updatedEmptyRowsCount: updatedEmptyRowsCount,
     skippedExistingCount: skippedExistingCount,
   };
 }

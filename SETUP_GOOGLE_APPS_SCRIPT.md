@@ -33,12 +33,12 @@ This guide connects the React frontend to your private Google Workspace / Google
    - Ensures the private Google Drive folder tree (`SAP/DATABASE/SAP_Master_Sheet`, all 8 `SAP/STUDENT_DOCUMENTS/` category folders, `SAP/REPORTS/`, `SAP/SYSTEM/`) and all master/category tabs (including the private `Auth_Credentials` tab) in `SAP_Master_Sheet` exist without overwriting any existing data.
 6. Maintain active/discontinued student rows directly in `Student_Master` and the authorized coordinator accounts (matching `AUTHORIZED_COORDINATOR_EMAILS`) in `Coordinator_Master`.
 7. **Initialize Student Password Authentication (Administrator One-Time Migration):**
-   - Temporarily add Script Property `INITIAL_TEMP_PASSWORD` in **Project Settings -> Script Properties** with the shared temporary password communicated to students.
+   - Temporarily add Script Property `INITIAL_TEMP_PASSWORD` in **Project Settings -> Script Properties** set to **`Kongu@123`** (exact case-sensitive initial student password — capital **`K`** must be preserved).
    - Run **`initializeStudentPasswordCredentials()`** once from the Apps Script editor.
-   - This initializes salted PBKDF2-HMAC-SHA256 hashes ONLY for active `Student_Master` students who do not already have an `Auth_Credentials` row (idempotent: never overwrites individually changed student passwords).
+   - This initializes salted `310,000`-iteration PBKDF2-HMAC-SHA256 hashes ONLY for active `Student_Master` students who do not already have an `Auth_Credentials` row (idempotent: never resets individually changed student passwords or modifies student records).
    - Remove the `INITIAL_TEMP_PASSWORD` Script Property immediately after running initialization.
 
-> **Security Note:** Never store plain-text passwords in Google Sheets or frontend code. Every API call validates either a Google ID Token or an HMAC-signed SAP session token server-side in `Code.gs` and `Auth.gs`. Students sign in immediately with their initialized password and can set their own individual password anytime under **Profile Settings -> Change Password**.
+> **Security Note:** Never store plain-text passwords in Google Sheets or frontend code. Every API call validates either a Google ID Token or an HMAC-signed SAP session token server-side in `Code.gs` and `Auth.gs`. Students sign in immediately using their registered `@kongu.edu` email and `Kongu@123` (case-sensitive; no OTP, email verification, or forced first-login password change) and can set their own individual password anytime under **Profile Settings -> Change Password**.
 
 ---
 
